@@ -1,10 +1,16 @@
 // PolyPulse — layar kacamata 576x288, satu hal per layar.
 // Tap = pasar berikutnya. Double-tap = simpan pasar ini ke watchlist (kirim Telegram).
 // Data nyata dari server lokal (/api/markets), yang mem-proxy Gamma API Polymarket.
+//
+// Catatan SDK (penting): createStartUpPageContainer HANYA untuk pertama kali
+// (saat app mulai). Untuk memperbarui layar sesudahnya WAJIB pakai
+// rebuildPageContainer — memanggil create lagi di dalam sesi yang sama
+// tidak mengubah tampilan (inilah kenapa tap dulu tidak bereaksi).
 import {
   waitForEvenAppBridge,
   TextContainerProperty,
   CreateStartUpPageContainer,
+  RebuildPageContainer,
 } from '@evenrealities/even_hub_sdk';
 
 const API = 'http://localhost:3001/api/markets';
@@ -49,6 +55,7 @@ function render(m: Market, i: number, total: number): string {
 const bridge = await waitForEvenAppBridge();
 let markets: Market[] = [];
 let idx = 0;
+let pageCreated = false;
 
 async function show() {
   let content: string;
@@ -68,9 +75,17 @@ async function show() {
     content,
     isEventCapture: 1,
   });
-  await bridge.createStartUpPageContainer(
-    new CreateStartUpPageContainer({ containerTotalNum: 1, textObject: [text] }),
-  );
+  if (!pageCreated) {
+    await bridge.createStartUpPageContainer(
+      new CreateStartUpPageContainer({ containerTotalNum: 1, textObject: [text] }),
+    );
+    pageCreated = true;
+  } else {
+    // Perbarui layar: rebuild, bukan create lagi.
+    await bridge.rebuildPageContainer(
+      new RebuildPageContainer({ containerTotalNum: 1, textObject: [text] }),
+    );
+  }
 }
 
 await show();
