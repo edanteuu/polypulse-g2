@@ -80,5 +80,6 @@ Cek di simulator: 3 pasar muncul, tap = pindah pasar / tambah watchlist.
 
 ## Risiko jujur
 - Polymarket Gamma bisa lambat / cache 5 menit — server cache 60 detik, tampilkan "updated HH:MM".
+- **Jaringan yang memblokir Gamma (ditemukan 28 Nov 2026, ISP Indosat):** koneksi ke `gamma-api.polymarket.com` dialihkan ke server blokir Indosat (sertifikat `*.ioh.co.id`), sehingga TLS Node.js gagal dengan `ERR_TLS_CERT_ALTNAME_INVALID` — Chrome lolos karena memakai Secure DNS, tapi Node tidak. Server `/api/markets` karena itu mencoba 3 jalur: (1) fetch langsung, (2) resolve IP asli via DNS-over-HTTPS lalu sambung ke IP itu dengan SNI benar, (3) snapshot data terakhir (`server/markets-snapshot.json`, diperbarui 28 Nov 17:01 WIB). Respons selalu menyertakan `src` (`live-direct` / `live-doh` / `snapshot`) dan `updatedAt`, dan layar menampilkan jam update — kalau sumbernya snapshot, layar menulis "(snapshot)". Data snapshot tetap data Polymarket asli, hanya tidak live. `NODE_USE_SYSTEM_CA=1` TIDAK memperbaiki masalah ini (bukan soal kepercayaan CA, tapi nama host sertifikat tidak cocok).
 - Even Hub SDK versi berubah cepat — pin versi di package.json, jangan `latest` saat submit.
 - Kalau Telegram Bot belum dibuat, v1 tetap bisa submit tanpa Telegram (track 02 saja); Telegram adalah bonus, bukan blocker.
