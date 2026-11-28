@@ -42,10 +42,15 @@ heads-up-polypulse/
 ```
 
 ## Cara jalan di PC (Langkah 1 — satu per satu)
-Perangkat: **PC**. Install dulu:
+Perangkat: **PC**. Syarat: Node.js 20+ dan git sudah terinstal (cek di terminal: `node --version` dan `git --version`). Install dulu:
 ```
 npm install -g @evenrealities/evenhub-cli
 npm install -g @evenrealities/evenhub-simulator
+```
+Lalu clone repo dan masuk ke foldernya:
+```
+git clone https://github.com/edanteuu/polypulse-g2
+cd polypulse-g2
 ```
 Lalu di folder ini:
 ```
