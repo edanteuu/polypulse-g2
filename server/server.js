@@ -174,7 +174,19 @@ async function sendTelegram(text) {
 
 const server = http.createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
   res.setHeader('Content-Type', 'application/json');
+  // CORS preflight: POST /api/watchlist memakai Content-Type: application/json,
+  // jadi browser mengirim OPTIONS dulu sebelum POST. Tanpa jawaban OPTIONS yang
+  // benar, browser MEMBLOKIR POST-nya dan server tidak pernah melihat request
+  // itu (tidak ada baris [watchlist] di log) — padahal GET /api/markets lolos
+  // karena GET tanpa header khusus tidak butuh preflight. Ditemukan 28 Nov 2026.
+  if (req.method === 'OPTIONS') {
+    res.statusCode = 204;
+    res.end();
+    return;
+  }
   try {
     if (req.url === '/api/markets' && req.method === 'GET') {
       res.end(JSON.stringify(await getMarkets()));
