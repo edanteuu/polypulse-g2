@@ -54,6 +54,8 @@ async function show() {
   let content: string;
   try {
     if (!markets.length) markets = await load();
+    // Jaga-jaga: idx bisa NaN kalau tap terjadi saat markets masih kosong
+    if (idx >= markets.length || Number.isNaN(idx)) idx = 0;
     content = render(markets[idx], idx, markets.length);
   } catch (e) {
     // Jangan layar hitam: tampilkan pesan yang jelas kalau data gagal dimuat.
@@ -87,8 +89,9 @@ bridge.onEvenHubEvent(async (event) => {
       body: JSON.stringify({ slug: markets[idx].slug }),
     });
   } else if (t.eventType === 0) {
-    // single tap = pasar berikutnya
-    idx = (idx + 1) % markets.length;
+    // single tap = pasar berikutnya (hanya kalau ada pasar yang dimuat;
+    // kalau markets kosong, % 0 menghasilkan NaN dan render akan crash)
+    if (markets.length) idx = (idx + 1) % markets.length;
     await show();
   }
   // event lain (scroll, foreground, dsb.) diabaikan
