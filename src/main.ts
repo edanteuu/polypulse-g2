@@ -163,6 +163,13 @@ bridge.onEvenHubEvent(async (event) => {
   // Catatan: satu tekan Double Click di simulator mengirim DUA event t3
   // (terbukti 18:23 WIB). Abaikan yang kedua kalau masih dalam 1 detik
   // supaya watchlist tidak tersimpan dua kali.
+  // Kirim SELURUH data pasar yang tampil di layar, bukan cuma slug.
+  // Alasan (ditemukan 28 Nov 2026 dari video demo): server dulu mencari
+  // slug di daftar top-3 TERBARU, sedangkan layar masih memakai data
+  // fetch lama — begitu top-3 berubah, slug tidak ketemu dan fallback
+  // markets[0] mengirim pasar yang salah (layar: Pedro Sanchez 3/3,
+  // Telegram: FlyQuest vs PVISION). Dengan data lengkap, pesan Telegram
+  // selalu sama persis dengan yang tampil di layar.
   if (found && found.type === 3) {
     const now = Date.now();
     if (now - lastWatchlistAt > 1000) {
@@ -170,7 +177,7 @@ bridge.onEvenHubEvent(async (event) => {
       await fetch('http://localhost:3001/api/watchlist', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ slug: markets[idx].slug }),
+        body: JSON.stringify(markets[idx]),
       });
     }
     await show();
