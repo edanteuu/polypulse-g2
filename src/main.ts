@@ -23,7 +23,8 @@ const API = 'http://localhost:3001/api/markets';
 type Market = { question: string; slug: string; yesPct: number; volume24hr: number; endDate: string; outcome0: string };
 
 let meta = { updatedAt: '', src: '' };
-let lastEvent = 'none';
+// Riwayat eventSource terakhir (maks 3), untuk memetakan tombol simulator.
+let evtHistory: string[] = [];
 
 async function load(): Promise<Market[]> {
   const res = await fetch(API);
@@ -55,8 +56,18 @@ function render(m: Market, i: number, total: number): string {
   const t = fmtTime(meta.updatedAt);
   if (t) lines.push(`Updated: ${t} WIB${meta.src === 'snapshot' ? ' (snapshot)' : ''}`);
   lines.push(``, `Tap: next  |  2x tap: watchlist`);
-  lines.push(`Evt: ${lastEvent}`);
+  lines.push(`Evt: ${evtHistory.length ? evtHistory.join(',') : 'none'}`);
   return lines.join('\n');
+}
+
+// Ambil eventSource dari event mentah (format simulator: {"eventSource": N}).
+// Fakta dari tes 18:12 WIB: tombol Click di simulator mengirim {"eventSource":1}
+// tanpa field eventType — SDK tidak mengenal format ini, jadi jsonData mentah
+// yang dipakai. eventSource 1 = CLICK (terbukti). Nilai untuk Double Click /
+// Up / Down / Long Press belum dipetakan — tampil di baris Evt.
+function getEventSource(event: any): number | undefined {
+  const v = event.jsonData?.eventSource ?? event.eventSource ?? event.jsonData?.data?.eventSource;
+  return typeof v === 'number' ? v : undefined;
 }
 
 // Ambil eventType dari semua bentuk event yang mungkin dikirim host.
@@ -133,28 +144,35 @@ async function show() {
 await show();
 
 bridge.onEvenHubEvent(async (event) => {
+  // 1) Format standar SDK: eventType di textEvent/listEvent/sysEvent/jsonData.
   const found = getEventType(event);
-  // Catat event apa pun yang masuk (untuk diagnosis), lalu tampilkan.
-  lastEvent = found ? `${found.from}:${found.type}` : 'unknown:' + JSON.stringify(event.jsonData || event).slice(0, 40);
-  if (!found || !markets.length) {
-    // Tetap tampilkan event yang masuk, walau bukan tap/double-tap.
+  // 2) Format simulator: eventSource mentah (Click = 1, terbukti 18:12 WIB).
+  const src = getEventSource(event);
+  // Catat semua event yang masuk (riwayat 3 terakhir) untuk diagnosis.
+  const label = found ? `t${found.type}` : src !== undefined ? `s${src}` : '?';
+  evtHistory.push(label);
+  if (evtHistory.length > 3) evtHistory.shift();
+
+  if (!markets.length) {
     await show();
     return;
   }
-  if (found.type === 3) {
-    // double-tap = simpan pasar ini ke watchlist (kirim Telegram)
+  // Double-tap (standar): eventType 3.
+  if (found && found.type === 3) {
     await fetch('http://localhost:3001/api/watchlist', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ slug: markets[idx].slug }),
     });
     await show();
-  } else if (found.type === 0) {
-    // single tap = pasar berikutnya
-    if (markets.length) idx = (idx + 1) % markets.length;
-    await show();
-  } else {
-    // event lain (scroll, foreground, dsb.): tampilkan saja
-    await show();
+    return;
   }
+  // Tap: eventType 0 (standar) ATAU eventSource 1 (simulator).
+  if ((found && found.type === 0) || src === 1) {
+    idx = (idx + 1) % markets.length;
+    await show();
+    return;
+  }
+  // Event lain (scroll, foreground, dsb.): tampilkan saja.
+  await show();
 });
