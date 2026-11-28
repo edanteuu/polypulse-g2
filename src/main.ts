@@ -5,7 +5,12 @@
 // Catatan SDK (penting): createStartUpPageContainer HANYA untuk pertama kali
 // (saat app mulai). Untuk memperbarui layar sesudahnya WAJIB pakai
 // rebuildPageContainer — memanggil create lagi di dalam sesi yang sama
-// tidak mengubah tampilan (inilah kenapa tap dulu tidak bereaksi).
+// tidak mengubah tampilan.
+//
+// Catatan event: simulator/host bisa mengirim event lewat berbagai bentuk
+// (textEvent / listEvent / sysEvent / jsonData mentah). Handler di bawah
+// memeriksa SEMUA sumber itu, dan menampilkan event terakhir di layar
+// (baris "Evt:") supaya terlihat apakah tap benar-benar sampai ke app.
 import {
   waitForEvenAppBridge,
   TextContainerProperty,
@@ -18,6 +23,7 @@ const API = 'http://localhost:3001/api/markets';
 type Market = { question: string; slug: string; yesPct: number; volume24hr: number; endDate: string; outcome0: string };
 
 let meta = { updatedAt: '', src: '' };
+let lastEvent = 'none';
 
 async function load(): Promise<Market[]> {
   const res = await fetch(API);
@@ -49,7 +55,43 @@ function render(m: Market, i: number, total: number): string {
   const t = fmtTime(meta.updatedAt);
   if (t) lines.push(`Updated: ${t} WIB${meta.src === 'snapshot' ? ' (snapshot)' : ''}`);
   lines.push(``, `Tap: next  |  2x tap: watchlist`);
+  lines.push(`Evt: ${lastEvent}`);
   return lines.join('\n');
+}
+
+// Ambil eventType dari semua bentuk event yang mungkin dikirim host.
+// OsEventTypeList: 0 = CLICK, 1 = SCROLL_TOP, 2 = SCROLL_BOTTOM, 3 = DOUBLE_CLICK.
+function getEventType(event: any): { type: number; from: string } | undefined {
+  const sources: Array<[string, any]> = [
+    ['textEvent', event.textEvent?.eventType],
+    ['listEvent', event.listEvent?.eventType],
+    ['sysEvent', event.sysEvent?.eventType],
+    ['jsonData', event.jsonData?.eventType],
+    ['jsonData.data', event.jsonData?.data?.eventType],
+    ['jsonData.jsonData', event.jsonData?.jsonData?.eventType],
+    ['event', event.eventType],
+  ];
+  const names: Record<string, number> = {
+    CLICK_EVENT: 0, CLICK: 0,
+    SCROLL_TOP_EVENT: 1, SCROLL_TOP: 1,
+    SCROLL_BOTTOM_EVENT: 2, SCROLL_BOTTOM: 2,
+    DOUBLE_CLICK_EVENT: 3, DOUBLE_CLICK: 3,
+  };
+  for (const [from, v] of sources) {
+    if (typeof v === 'number') return { type: v, from };
+    if (typeof v === 'string') {
+      if (v in names) return { type: names[v], from };
+      const n = Number(v);
+      if (!Number.isNaN(n)) return { type: n, from };
+    }
+  }
+  // Bentuk lain: type string di level atas, mis. { type: 'textEvent', ... }
+  if (typeof event.type === 'string') {
+    const t = event.type.toUpperCase();
+    if (t.includes('DOUBLE')) return { type: 3, from: 'type:' + event.type };
+    if (t.includes('CLICK')) return { type: 0, from: 'type:' + event.type };
+  }
+  return undefined;
 }
 
 const bridge = await waitForEvenAppBridge();
@@ -91,23 +133,28 @@ async function show() {
 await show();
 
 bridge.onEvenHubEvent(async (event) => {
-  const t = event.textEvent;
-  if (!t || !markets.length) return;
-  // OsEventTypeList (SDK 0.0.7): 0 = CLICK_EVENT, 1 = SCROLL_TOP,
-  // 2 = SCROLL_BOTTOM, 3 = DOUBLE_CLICK. (Dulu kode ini salah memakai 2
-  // untuk double-tap — padahal 2 adalah scroll-bottom.)
-  if (t.eventType === 3) {
+  const found = getEventType(event);
+  // Catat event apa pun yang masuk (untuk diagnosis), lalu tampilkan.
+  lastEvent = found ? `${found.from}:${found.type}` : 'unknown:' + JSON.stringify(event.jsonData || event).slice(0, 40);
+  if (!found || !markets.length) {
+    // Tetap tampilkan event yang masuk, walau bukan tap/double-tap.
+    await show();
+    return;
+  }
+  if (found.type === 3) {
     // double-tap = simpan pasar ini ke watchlist (kirim Telegram)
     await fetch('http://localhost:3001/api/watchlist', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ slug: markets[idx].slug }),
     });
-  } else if (t.eventType === 0) {
-    // single tap = pasar berikutnya (hanya kalau ada pasar yang dimuat;
-    // kalau markets kosong, % 0 menghasilkan NaN dan render akan crash)
+    await show();
+  } else if (found.type === 0) {
+    // single tap = pasar berikutnya
     if (markets.length) idx = (idx + 1) % markets.length;
     await show();
+  } else {
+    // event lain (scroll, foreground, dsb.): tampilkan saja
+    await show();
   }
-  // event lain (scroll, foreground, dsb.) diabaikan
 });
