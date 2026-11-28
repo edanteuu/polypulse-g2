@@ -2,16 +2,33 @@
 // GET  /api/markets  -> 3 pasar Polymarket paling ramai (dari Gamma API publik)
 // POST /api/watchlist { slug } -> kirim digest ke Telegram (kalau BOT_TOKEN diisi)
 // Jalankan: npm run server   (port 3001)
+//
+// Catatan jaringan (ditemukan 28 Nov 2026, ISP Indosat): gamma-api.polymarket.com
+// dialihkan ke server blokir Indosat (sertifikat *.ioh.co.id) sehingga TLS gagal
+// dengan ERR_TLS_CERT_ALTNAME_INVALID — Chrome lolos karena memakai Secure DNS,
+// tapi fetch Node.js tidak. Karena itu /api/markets mencoba 3 jalur:
+//   (1) fetch langsung ke Gamma,
+//   (2) resolve IP asli via DNS-over-HTTPS lalu sambung ke IP itu dengan SNI benar,
+//   (3) snapshot data terakhir (server/markets-snapshot.json).
+// Respons selalu menyertakan `src` (live-direct | live-doh | snapshot) dan
+// `updatedAt`, supaya layar kacamata jujur menampilkan umur data.
 import http from 'node:http';
+import https from 'node:https';
+import dns from 'node:dns';
+import fs from 'node:fs';
+
+// Lewati DNS ISP (yang mengalihkan domain yang diblokir) — pakai Cloudflare/Google.
+try {
+  dns.setServers(['1.1.1.1', '8.8.8.8']);
+} catch (e) {
+  console.log('[dns] setServers gagal:', e.message);
+}
 
 const GAMMA = 'https://gamma-api.polymarket.com/markets?active=true&closed=false&limit=100&order=volume24hr&ascending=false';
+const SNAPSHOT_PATH = new URL('./markets-snapshot.json', import.meta.url);
 let cache = { at: 0, data: null };
 
-async function topMarkets() {
-  if (Date.now() - cache.at < 60_000 && cache.data) return cache.data;
-  const res = await fetch(GAMMA);
-  if (!res.ok) throw new Error('Gamma ' + res.status);
-  const rows = await res.json();
+function pickTop3(rows) {
   // Pilih 3 pasar teratas berdasarkan volume, dengan filter demo:
   // - lewati pasar yang hampir pasti (outcome teratas <5% atau >95%) — membosankan
   // - dedupe pertanyaan yang hampir sama (40 karakter pertama, huruf kecil)
@@ -36,9 +53,86 @@ async function topMarkets() {
       _key: key,
     });
   }
-  const top = picked.map(({ _key, ...rest }) => rest);
-  cache = { at: Date.now(), data: top };
-  return top;
+  return picked.map(({ _key, ...rest }) => rest);
+}
+
+// GET via https.request ke IP tertentu, dengan SNI + Host header yang benar.
+// Dipakai setelah resolve IP asli lewat DNS-over-HTTPS (melewati DNS ISP).
+function fetchViaIP(ip, urlString) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(urlString);
+    const req = https.request({
+      host: ip,
+      port: 443,
+      path: u.pathname + u.search,
+      servername: u.hostname,
+      headers: { Host: u.hostname, 'User-Agent': 'PolyPulse/1.0' },
+    }, (res) => {
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        reject(new Error('HTTP ' + res.statusCode));
+        return;
+      }
+      let body = '';
+      res.on('data', (c) => { body += c; });
+      res.on('end', () => resolve(body));
+    });
+    req.on('error', reject);
+    req.setTimeout(15000, () => req.destroy(new Error('timeout 15s')));
+    req.end();
+  });
+}
+
+async function getMarkets() {
+  if (Date.now() - cache.at < 60_000 && cache.data) return cache.data;
+
+  // 1) fetch langsung
+  try {
+    const res = await fetch(GAMMA, { signal: AbortSignal.timeout(15000) });
+    if (!res.ok) throw new Error('Gamma ' + res.status);
+    const rows = await res.json();
+    const data = { updatedAt: new Date().toISOString(), markets: pickTop3(rows), src: 'live-direct' };
+    cache = { at: Date.now(), data };
+    console.log('[markets] live-direct OK');
+    return data;
+  } catch (e) {
+    console.log('[markets] direct gagal:', e.cause?.code || e.message);
+  }
+
+  // 2) resolve IP asli via DNS-over-HTTPS, sambung langsung ke IP itu
+  // (coba semua IP jawaban satu per satu — satu edge bisa gagal sesaat)
+  try {
+    const doh = await fetch('https://cloudflare-dns.com/dns-query?name=gamma-api.polymarket.com&type=A', {
+      headers: { Accept: 'application/dns-json' },
+      signal: AbortSignal.timeout(10000),
+    });
+    const j = await doh.json();
+    const ips = (j.Answer || []).filter((a) => a.type === 1).map((a) => a.data);
+    if (!ips.length) throw new Error('DoH tanpa jawaban A');
+    let lastErr = null;
+    for (const ip of ips) {
+      try {
+        const text = await fetchViaIP(ip, GAMMA);
+        const rows = JSON.parse(text);
+        const data = { updatedAt: new Date().toISOString(), markets: pickTop3(rows), src: 'live-doh' };
+        cache = { at: Date.now(), data };
+        console.log('[markets] live-doh OK via', ip);
+        return data;
+      } catch (e) {
+        lastErr = e;
+        console.log('[markets] DoH via', ip, 'gagal:', e.message.split('\n')[0]);
+      }
+    }
+    throw lastErr || new Error('semua IP DoH gagal');
+  } catch (e) {
+    console.log('[markets] DoH gagal:', e.message.split('\n')[0]);
+  }
+
+  // 3) snapshot data terakhir (tetap data Polymarket asli, hanya tidak live)
+  const snap = JSON.parse(fs.readFileSync(SNAPSHOT_PATH, 'utf8'));
+  const data = { updatedAt: snap.updatedAt, markets: snap.markets, src: 'snapshot' };
+  cache = { at: Date.now(), data };
+  console.log('[markets] snapshot', snap.updatedAt);
+  return data;
 }
 
 async function sendTelegram(text) {
@@ -58,12 +152,12 @@ const server = http.createServer(async (req, res) => {
   res.setHeader('Content-Type', 'application/json');
   try {
     if (req.url === '/api/markets' && req.method === 'GET') {
-      res.end(JSON.stringify({ updatedAt: new Date().toISOString(), markets: await topMarkets() }));
+      res.end(JSON.stringify(await getMarkets()));
     } else if (req.url === '/api/watchlist' && req.method === 'POST') {
       let body = '';
       for await (const c of req) body += c;
       const { slug } = JSON.parse(body || '{}');
-      const markets = await topMarkets();
+      const { markets } = await getMarkets();
       const m = markets.find((x) => x.slug === slug) || markets[0];
       const text = `PolyPulse watchlist\n${m.question}\n${m.outcome0}: ${m.yesPct}% | 24h vol $${m.volume24hr.toLocaleString()}`;
       res.end(JSON.stringify(await sendTelegram(text)));
