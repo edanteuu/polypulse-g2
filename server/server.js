@@ -193,12 +193,24 @@ const server = http.createServer(async (req, res) => {
     } else if (req.url === '/api/watchlist' && req.method === 'POST') {
       let body = '';
       for await (const c of req) body += c;
-      const { slug } = JSON.parse(body || '{}');
-      const { markets } = await getMarkets();
-      const m = markets.find((x) => x.slug === slug) || markets[0];
+      const posted = JSON.parse(body || '{}');
+      // Utamakan data lengkap dari aplikasi (pasar yang tampil di layar).
+      // Dulu: cari slug di top-3 TERBARU — begitu top-3 berubah sejak
+      // aplikasi fetch, slug tidak ketemu dan fallback markets[0]
+      // mengirim pasar yang salah (terbukti di video demo 28 Nov 2026:
+      // layar Pedro Sanchez, Telegram FlyQuest vs PVISION). Pencarian
+      // slug hanya dipakai untuk klien lama yang mengirim slug saja.
+      let m;
+      if (posted.question && posted.slug) {
+        m = { question: posted.question, outcome0: posted.outcome0 || 'Yes', yesPct: posted.yesPct, volume24hr: posted.volume24hr };
+      } else {
+        const { markets } = await getMarkets();
+        m = markets.find((x) => x.slug === posted.slug) || markets[0];
+      }
       const text = `PolyPulse watchlist\n${m.question}\n${m.outcome0}: ${m.yesPct}% | 24h vol $${m.volume24hr.toLocaleString()}`;
+      console.log('[watchlist] kirim:', text.replace(/\n/g, ' | '));
       const result = await sendTelegram(text);
-      console.log('[watchlist]', slug, '->', JSON.stringify(result));
+      console.log('[watchlist]', posted.slug, '->', JSON.stringify(result));
       res.end(JSON.stringify(result));
     } else {
       res.statusCode = 404;
