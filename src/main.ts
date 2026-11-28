@@ -143,6 +143,8 @@ async function show() {
 
 await show();
 
+let lastWatchlistAt = 0;
+
 bridge.onEvenHubEvent(async (event) => {
   // 1) Format standar SDK: eventType di textEvent/listEvent/sysEvent/jsonData.
   const found = getEventType(event);
@@ -158,12 +160,19 @@ bridge.onEvenHubEvent(async (event) => {
     return;
   }
   // Double-tap (standar): eventType 3.
+  // Catatan: satu tekan Double Click di simulator mengirim DUA event t3
+  // (terbukti 18:23 WIB). Abaikan yang kedua kalau masih dalam 1 detik
+  // supaya watchlist tidak tersimpan dua kali.
   if (found && found.type === 3) {
-    await fetch('http://localhost:3001/api/watchlist', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ slug: markets[idx].slug }),
-    });
+    const now = Date.now();
+    if (now - lastWatchlistAt > 1000) {
+      lastWatchlistAt = now;
+      await fetch('http://localhost:3001/api/watchlist', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ slug: markets[idx].slug }),
+      });
+    }
     await show();
     return;
   }
