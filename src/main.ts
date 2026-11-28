@@ -11,23 +11,39 @@ const API = 'http://localhost:3001/api/markets';
 
 type Market = { question: string; slug: string; yesPct: number; volume24hr: number; endDate: string; outcome0: string };
 
+let meta = { updatedAt: '', src: '' };
+
 async function load(): Promise<Market[]> {
   const res = await fetch(API);
   const json = await res.json();
+  meta.updatedAt = json.updatedAt || '';
+  meta.src = json.src || '';
+  if (!Array.isArray(json.markets) || !json.markets.length) throw new Error('no markets');
   return json.markets as Market[];
+}
+
+function fmtTime(iso: string): string {
+  if (!iso) return '';
+  try {
+    return new Date(iso).toLocaleTimeString('id-ID', { timeZone: 'Asia/Jakarta', hour: '2-digit', minute: '2-digit', hour12: false });
+  } catch {
+    return '';
+  }
 }
 
 function render(m: Market, i: number, total: number): string {
   const q = m.question.length > 90 ? m.question.slice(0, 87) + '...' : m.question;
-  return [
+  const lines = [
     `PolyPulse  ${i + 1}/${total}`,
     ``,
     q,
     `${m.outcome0}: ${m.yesPct}%`,
     `Vol 24h: $${m.volume24hr.toLocaleString()}`,
-    ``,
-    `Tap: next  |  2x tap: watchlist`,
-  ].join('\n');
+  ];
+  const t = fmtTime(meta.updatedAt);
+  if (t) lines.push(`Updated: ${t} WIB${meta.src === 'snapshot' ? ' (snapshot)' : ''}`);
+  lines.push(``, `Tap: next  |  2x tap: watchlist`);
+  return lines.join('\n');
 }
 
 const bridge = await waitForEvenAppBridge();
@@ -35,12 +51,19 @@ let markets: Market[] = [];
 let idx = 0;
 
 async function show() {
-  if (!markets.length) markets = await load();
+  let content: string;
+  try {
+    if (!markets.length) markets = await load();
+    content = render(markets[idx], idx, markets.length);
+  } catch (e) {
+    // Jangan layar hitam: tampilkan pesan yang jelas kalau data gagal dimuat.
+    content = 'PolyPulse\n\nData tidak tersedia\nCek server :3001';
+  }
   const text = new TextContainerProperty({
     xPosition: 0, yPosition: 0, width: 576, height: 288,
     borderWidth: 0, borderColor: 5, paddingLength: 4,
     containerID: 1, containerName: 'main',
-    content: render(markets[idx], idx, markets.length),
+    content,
     isEventCapture: 1,
   });
   await bridge.createStartUpPageContainer(
@@ -52,7 +75,7 @@ await show();
 
 bridge.onEvenHubEvent(async (event) => {
   const t = event.textEvent;
-  if (!t) return;
+  if (!t || !markets.length) return;
   // OsEventTypeList (SDK 0.0.7): 0 = CLICK_EVENT, 1 = SCROLL_TOP,
   // 2 = SCROLL_BOTTOM, 3 = DOUBLE_CLICK. (Dulu kode ini salah memakai 2
   // untuk double-tap — padahal 2 adalah scroll-bottom.)
