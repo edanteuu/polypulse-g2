@@ -17,6 +17,31 @@ import https from 'node:https';
 import dns from 'node:dns';
 import fs from 'node:fs';
 
+// Muat server/.env (kalau ada) ke process.env — tanpa dependensi dotenv.
+// Variabel lingkungan yang sudah ada menang atas isi .env, supaya .env
+// tidak menimpa konfigurasi deployment. Tanpa ini, TELEGRAM_BOT_TOKEN dan
+// TELEGRAM_CHAT_ID di .env tidak pernah terbaca (server hanya membaca
+// process.env), sehingga POST /api/watchlist selalu "skipped" dan tidak
+// ada pesan Telegram yang terkirim (ditemukan 28 Nov 2026).
+try {
+  const envText = fs.readFileSync(new URL('./.env', import.meta.url), 'utf8');
+  for (const line of envText.split(/\r?\n/)) {
+    const t = line.trim();
+    if (!t || t.startsWith('#')) continue;
+    const eq = t.indexOf('=');
+    if (eq < 1) continue;
+    const key = t.slice(0, eq).trim();
+    let val = t.slice(eq + 1).trim();
+    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+      val = val.slice(1, -1);
+    }
+    if (key && !(key in process.env)) process.env[key] = val;
+  }
+  console.log('[env] .env dimuat');
+} catch (e) {
+  if (e.code !== 'ENOENT') console.log('[env] gagal baca .env:', e.message);
+}
+
 // Lewati DNS ISP (yang mengalihkan domain yang diblokir) — pakai Cloudflare/Google.
 try {
   dns.setServers(['1.1.1.1', '8.8.8.8']);
@@ -160,7 +185,9 @@ const server = http.createServer(async (req, res) => {
       const { markets } = await getMarkets();
       const m = markets.find((x) => x.slug === slug) || markets[0];
       const text = `PolyPulse watchlist\n${m.question}\n${m.outcome0}: ${m.yesPct}% | 24h vol $${m.volume24hr.toLocaleString()}`;
-      res.end(JSON.stringify(await sendTelegram(text)));
+      const result = await sendTelegram(text);
+      console.log('[watchlist]', slug, '->', JSON.stringify(result));
+      res.end(JSON.stringify(result));
     } else {
       res.statusCode = 404;
       res.end(JSON.stringify({ error: 'not found' }));
