@@ -4,9 +4,9 @@
 "Trader dan peneliti prediksi cek odds berkali-kali sehari, tapi harus buka HP. PolyPulse menampilkan 3 pasar Polymarket paling ramai, sekilas di kacamata G2."
 
 **0:20–1:20 — Demo inti (rekam simulator, jangan potong)**
-1. Layar 1 muncul: pertanyaan pasar + Yes 62% + Vol 24h.
+1. Layar 1 muncul: pertanyaan pasar + outcome teratas dan % + Vol 24h.
 2. Tap sekali → pasar 2. Tap sekali → pasar 3.
-3. Double-tap di pasar 3 → "watchlist" — tunjukkan pesan Telegram masuk di HP (bot PolyPulse).
+3. Double-tap di pasar 3 → "watchlist" — tunjukkan pesan Telegram masuk di HP (bot PolyPulse). Catatan: langkah ini butuh bot Telegram sudah dibuat (lihat server/.env.example); kalau bot belum ada, lewati langkah ini dan sebutkan watchlist sebagai rencana.
 4. Sebutkan: "Data nyata dari Polymarket Gamma API, tanpa API key, tanpa dana, read-only."
 
 **1:20–2:20 — Kenapa ini G2, bukan aplikasi HP**
